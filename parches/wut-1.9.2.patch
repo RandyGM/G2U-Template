@@ -1,0 +1,69 @@
+diff --git a/platform/wiiu/audio_driver_wiiu.cpp b/platform/wiiu/audio_driver_wiiu.cpp
+index 3d3b21013..14a073a9a 100644
+--- a/platform/wiiu/audio_driver_wiiu.cpp
++++ b/platform/wiiu/audio_driver_wiiu.cpp
+@@ -30,7 +30,7 @@ volatile uint32_t wiiu_audio_underruns = 0;
+ // 1 = the main thread (init() runs there); 2 = a helper thread on core 2.
+ #define WIIU_AX_INIT_CORE 1
+ 
+-static int ax_init_entry(int p_argc, const char **p_argv) {
++static int ax_init_entry(int p_argc, void *p_argv) {
+ 	(void)p_argc;
+ 	(void)p_argv;
+ 	AXInitParams params = {};
+@@ -213,9 +213,9 @@ uint32_t AudioDriverWiiU::proc_acquired(void *p_context) {
+ 	return 0;
+ }
+ 
+-int AudioDriverWiiU::os_thread_entry(int p_argc, const char **p_argv) {
++int AudioDriverWiiU::os_thread_entry(int p_argc, void *p_argv) {
+ 	(void)p_argc;
+-	thread_func((void *)p_argv);
++	thread_func(p_argv);
+ 	return 0;
+ }
+ 
+diff --git a/platform/wiiu/audio_driver_wiiu.h b/platform/wiiu/audio_driver_wiiu.h
+index bb4709571..f453db914 100644
+--- a/platform/wiiu/audio_driver_wiiu.h
++++ b/platform/wiiu/audio_driver_wiiu.h
+@@ -79,7 +79,7 @@ class AudioDriverWiiU : public AudioDriver {
+ 	void mic_capture();
+ 	void mic_close();
+ 
+-	static int os_thread_entry(int p_argc, const char **p_argv);
++	static int os_thread_entry(int p_argc, void *p_argv);
+ 	static void thread_func(void *p_udata);
+ 	uint32_t play_position();
+ 
+diff --git a/platform/wiiu/compat/wut.h b/platform/wiiu/compat/wut.h
+new file mode 100644
+index 000000000..01437ed76
+--- /dev/null
++++ b/platform/wiiu/compat/wut.h
+@@ -0,0 +1,12 @@
++// wut 1.9.2 tags some allocators with GCC's __attribute__((malloc(free_fn, index))),
++// which Clang rejects ("'malloc' attribute takes no arguments"). compat/ comes before
++// wut on the include path, so include the real header and drop that attribute for
++// Clang. It only feeds GCC's compile-time warnings.
++#pragma once
++
++#include_next <wut.h>
++
++#ifdef __clang__
++#undef WUT_FREED_BY
++#define WUT_FREED_BY(freeFn, ptrIndex)
++#endif
+diff --git a/platform/wiiu/joypad_wiiu.cpp b/platform/wiiu/joypad_wiiu.cpp
+index d279abe25..2fb4fc6af 100644
+--- a/platform/wiiu/joypad_wiiu.cpp
++++ b/platform/wiiu/joypad_wiiu.cpp
+@@ -289,7 +289,7 @@ void JoypadWiiU::process_gamepad() {
+ void JoypadWiiU::process_motion(const VPADStatus &p_status) {
+ 	static constexpr float GRAVITY = 9.80665f;
+ 	static constexpr float TURN = 6.28318531f;
+-	const VPADVec3D &a = p_status.accelorometer.acc;
++	const VPADVec3D &a = p_status.accelerometer.acc;
+ 	const VPADVec3D &g = p_status.gyro;
+ 	// VPAD's axes to screen axes. Checked on hardware (input test, 2026-11-15):
+ 	// lying face up reads +z, held upright facing the player +y, right edge
