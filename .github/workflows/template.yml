@@ -1,0 +1,137 @@
+name: Template
+
+# Checks Cafe Godot every day. When it has changed, builds and publishes the template and shader files that G2U downloads.
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Build even if nothing changed
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency: template
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      build: ${{ steps.compare.outputs.build }}
+      commit: ${{ steps.compare.outputs.commit }}
+      version: ${{ steps.compare.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: compare
+        name: Compare with the last release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          source versions.env
+          commit=$(git ls-remote "$CAFE_GODOT_URL" "refs/heads/$CAFE_GODOT_BRANCH" | cut -f1)
+          [[ $commit =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Branch $CAFE_GODOT_BRANCH not found"; exit 1; }
+
+          tags=$(gh release list --limit 100 --exclude-drafts --json tagName --jq '.[].tagName | select(startswith("template-"))')
+          last=$(head -n 1 <<< "$tags")
+          published=""
+          if [[ -n $last ]]; then
+            published=$(gh release download "$last" --pattern template.json --output - | jq -r .commit)
+          fi
+
+          build=no
+          if [[ $commit != "$published" || $FORCE == true ]]; then build=yes; fi
+
+          # Two on the same day: 2026.12.15 and 2026.12.15.2.
+          today=$(date -u +%Y.%m.%d); version=$today; n=2
+          while grep -qxF "template-$version" <<< "$tags"; do version=$today.$n; n=$((n + 1)); done
+
+          echo "Published: ${published:-nothing}. Current: $commit. Build: $build" | tee -a "$GITHUB_STEP_SUMMARY"
+          printf 'build=%s\ncommit=%s\nversion=%s\n' "$build" "$commit" "$version" >> "$GITHUB_OUTPUT"
+
+  # This job runs code from other repositories, so it can't write to this one.
+  build:
+    needs: check
+    if: needs.check.outputs.build == 'yes'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the tools
+        run: |
+          source versions.env
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends "clang-$LLVM" "llvm-$LLVM" "llvm-$LLVM-linker-tools" scons
+          sudo ln -sf "/usr/lib/llvm-$LLVM/lib/LLVMgold.so" /usr/lib/LLVMgold.so
+          echo "/usr/lib/llvm-$LLVM/bin" >> "$GITHUB_PATH"
+          docker create --name devkitpro "$DEVKITPRO_IMAGE"
+          sudo docker cp devkitpro:/opt/devkitpro /opt/devkitpro
+          docker rm devkitpro
+          docker image prune -af > /dev/null # frees disk space for the build
+      - name: Get Cafe Godot and CafeGLSL
+        env:
+          COMMIT: ${{ needs.check.outputs.commit }}
+        run: |
+          source versions.env
+          git init -q ../cafe-godot
+          git -C ../cafe-godot fetch -q --depth 1 "$CAFE_GODOT_URL" "$COMMIT"
+          git -C ../cafe-godot checkout -q FETCH_HEAD
+          curl -fsSL --retry 3 -o ../cafeglsl.tar.xz "$CAFEGLSL_URL"
+          echo "$CAFEGLSL_SHA256  ../cafeglsl.tar.xz" | sha256sum -c
+          mkdir ../cafeglsl
+          tar -xJf ../cafeglsl.tar.xz -C ../cafeglsl --strip-components=1
+      - name: Build
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: bash build.sh ../cafe-godot ../cafeglsl out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: template
+          path: out
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: [check, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: template
+          path: out
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+          COMMIT: ${{ needs.check.outputs.commit }}
+        run: |
+          source versions.env
+          python3 template.py check out
+          godot=$(jq -r .godot out/template.json)
+          if [[ $PUBLISH_DIRECTLY == yes ]]; then kind=--latest; else kind=--prerelease; fi
+          cat > notes.md <<END
+          Cafe Godot export template for Godot $godot and its \`cafeglsl.rpl\`, built from ${CAFE_GODOT_URL%.git}/commit/$COMMIT.
+
+          G2U downloads it automatically. Builds are automated and not tested on a console before release.
+          END
+          gh release create "template-$VERSION" out/godot.wiiu.template_debug.ppc32.rpx out/cafeglsl.rpl out/template.json out/LICENSES.txt \
+            --title "Cafe Godot $VERSION (Godot $godot)" --notes-file notes.md "$kind"

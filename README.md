@@ -1,46 +1,38 @@
-# Plantillas de Cafe Godot para G2U
+# G2U Template
 
-Cada día, GitHub mira si [Cafe Godot](https://github.com/Maximized9182/cafe-godot) cambió. Si cambió, lo compila y publica aquí los archivos que G2U descarga para crear los `.wuhb`:
+Prebuilt [Cafe Godot](https://github.com/Maximized9182/cafe-godot) export templates for **G2U**, a Windows app that turns Godot games into Wii U `.wuhb` files.
 
-| Archivo | Qué es |
+G2U finds and downloads new versions by itself, so you don't need to download anything from here.
+
+## What each release contains
+
+| File | Description |
 |---|---|
-| `godot.wiiu.template_debug.ppc32.rpx` | La plantilla: Godot para Wii U |
-| `cafeglsl.rpl` | Lo que necesitan los shaders y el 3D, en `SD:\wiiu\libs\` |
-| `plantilla.json` | Versión, versión de Godot, tamaños y SHA-256, para que G2U compruebe la descarga |
-| `LICENCIAS.txt` | Licencias de Godot, de sus componentes y de CafeGLSL |
+| `godot.wiiu.template_debug.ppc32.rpx` | The export template: Godot for Wii U |
+| `cafeglsl.rpl` | Needed by games that use shaders or 3D. Goes in `SD:\wiiu\libs\` |
+| `template.json` | Version, matching Godot version, file sizes and SHA-256 checksums |
+| `LICENSES.txt` | Licenses of Godot, its components and CafeGLSL |
 
-No es un proyecto oficial de Godot, de Cafe Godot ni de Nintendo.
+Export your game with the Godot version shown in the release title.
 
-## Ponerlo en marcha
+## How it works
 
-1. En GitHub, el repositorio [RandyGM/G2U-Template](https://github.com/RandyGM/G2U-Template) tiene que ser **público**.
-2. Sube todo lo que hay en esta carpeta, incluida `.github`, a su rama principal.
-3. En la pestaña **Actions**, elige **Plantilla** y presiona **Run workflow**. Tarda media hora o más.
-4. Al terminar, en **Releases** aparece la primera plantilla.
+A GitHub Actions workflow checks Cafe Godot once a day. When it has changed, the workflow builds both files and publishes a new release. Builds are automated and are not tested on a console before release.
 
-Tiene que ser público: G2U descarga sin cuenta, y en los repositorios públicos GitHub no cobra por compilar.
+## Building it yourself
 
-## Después
+You need Linux with [devkitPro](https://devkitpro.org/wiki/Getting_Started) (`wut` and `wut-tools`), Clang with `LLVMgold.so`, SCons and Python 3. The exact versions are in [`versions.env`](versions.env).
 
-- **Corre solo** todos los días a las 6:17 UTC. Si Cafe Godot no cambió, no compila nada.
-- **Si falla**, GitHub te avisa por correo y G2U sigue con la plantilla anterior.
-- **Si no hay actividad en 60 días**, GitHub pausa la revisión diaria. Se reactiva con un botón en **Actions**.
-- **Si una versión sale mala**, edítala en **Releases** y marca "Set as a pre-release": G2U deja de ofrecerla. No la borres, porque al día siguiente se compilaría otra vez. Quien ya la tenga puede elegir "La incluida en la app" en Configuración.
-
-## Publicar solo lo que hayas probado
-
-Nadie prueba estas compilaciones en una consola antes de publicarlas. Si prefieres probarlas tú primero, cambia en `versiones.env`:
-
-```
-PUBLICAR_DIRECTO=no
+```bash
+VERSION=2026.12.15 ./build.sh path/to/cafe-godot path/to/cafeglsl out
 ```
 
-Entonces cada versión queda como "Pre-release" y G2U no la ve. Cuando la hayas probado, edítala en **Releases**, quita "Set as a pre-release" y marca "Set as the latest release".
+`path/to/cafeglsl` is the extracted [CafeGLSL](https://github.com/Exzap/CafeGLSL) Wii U release.
 
-## Qué hay aquí
+## Credits
 
-- `versiones.env`: qué se compila y con qué herramientas, con las versiones fijas.
-- `compilar.sh`: la compilación. También funciona en tu Linux.
-- `plantilla.py`: crea y comprueba `plantilla.json`.
-- `parches/`: un arreglo para que Cafe Godot compile con wut 1.9.2. Se deja de usar solo cuando ya no haga falta.
-- `.github/workflows/plantilla.yml`: la revisión diaria y la publicación.
+- [Cafe Godot](https://github.com/Maximized9182/cafe-godot) by Maximized9182, based on [Godot Engine](https://godotengine.org)
+- [CafeGLSL](https://github.com/Exzap/CafeGLSL) by Exzap
+- [devkitPro](https://devkitpro.org) and [wut](https://github.com/devkitPro/wut)
+
+This is an unofficial project. It is not affiliated with Godot Engine, Cafe Godot or Nintendo.
