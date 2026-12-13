@@ -79,7 +79,9 @@ jobs:
           sudo ln -sf "/usr/lib/llvm-$LLVM/lib/LLVMgold.so" /usr/lib/LLVMgold.so
           echo "/usr/lib/llvm-$LLVM/bin" >> "$GITHUB_PATH"
           docker create --name devkitpro "$DEVKITPRO_IMAGE"
-          sudo docker cp devkitpro:/opt/devkitpro /opt/devkitpro
+          # Through tar: docker cp alone rejects a symlink in pacman/, which the build doesn't need.
+          docker cp devkitpro:/opt/devkitpro - | sudo tar -xf - -C /opt --exclude=devkitpro/pacman
+          test -x /opt/devkitpro/devkitPPC/bin/powerpc-eabi-g++ && test -x /opt/devkitpro/tools/bin/elf2rpl && test -d /opt/devkitpro/wut/include
           docker rm devkitpro
           docker image prune -af > /dev/null # frees disk space for the build
       - name: Get Cafe Godot and CafeGLSL
