@@ -1,6 +1,7 @@
 name: Template
 
-# Checks Cafe Godot every day. When it has changed, builds and publishes the template and shader files that G2U downloads.
+# Checks Cafe Godot every day. For each Godot version in versions.env, when its branch has changed,
+# builds and publishes the template and shader files that G2U downloads.
 on:
   schedule:
     - cron: "17 6 * * *"
@@ -25,48 +26,71 @@ jobs:
     permissions:
       contents: read
     outputs:
-      build: ${{ steps.compare.outputs.build }}
-      commit: ${{ steps.compare.outputs.commit }}
-      version: ${{ steps.compare.outputs.version }}
+      matrix: ${{ steps.compare.outputs.matrix }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - id: compare
-        name: Compare with the last release
+        name: Compare each branch with its last release
         env:
           GH_TOKEN: ${{ github.token }}
           FORCE: ${{ inputs.force }}
         run: |
           source versions.env
-          commit=$(git ls-remote "$CAFE_GODOT_URL" "refs/heads/$CAFE_GODOT_BRANCH" | cut -f1)
-          [[ $commit =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Branch $CAFE_GODOT_BRANCH not found"; exit 1; }
+          all_tags=$(gh release list --limit 100 --exclude-drafts --json tagName --jq '.[].tagName')
+          entries='[]'
+          for item in $CAFE_GODOT_BRANCHES; do
+            branch=${item%%:*}
+            family=${item#*:}
+            if [[ $branch == "$item" || ! $family =~ ^[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::Invalid entry in CAFE_GODOT_BRANCHES: $item"
+              exit 1
+            fi
 
-          tags=$(gh release list --limit 100 --exclude-drafts --json tagName --jq '.[].tagName | select(startswith("template-"))')
-          last=$(head -n 1 <<< "$tags")
-          published=""
-          if [[ -n $last ]]; then
-            published=$(gh release download "$last" --pattern template.json --output - | jq -r .commit)
-          fi
+            commit=$(git ls-remote "$CAFE_GODOT_URL" "refs/heads/$branch" | cut -f1)
+            [[ $commit =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Branch $branch not found"; exit 1; }
 
-          build=no
-          if [[ $commit != "$published" || $FORCE == true ]]; then build=yes; fi
+            prefix="template-$family-"
+            last=""
+            while IFS= read -r tag; do
+              if [[ $tag == "$prefix"* ]]; then
+                last=$tag
+                break
+              fi
+            done <<< "$all_tags"
+            published=""
+            if [[ -n $last ]]; then
+              published=$(gh release download "$last" --pattern template.json --output - | jq -r .commit)
+            fi
 
-          # Two on the same day: 2026.12.15 and 2026.12.15.2.
-          today=$(date -u +%Y.%m.%d); version=$today; n=2
-          while grep -qxF "template-$version" <<< "$tags"; do version=$today.$n; n=$((n + 1)); done
+            build=no
+            if [[ $commit != "$published" || $FORCE == true ]]; then build=yes; fi
 
-          echo "Published: ${published:-nothing}. Current: $commit. Build: $build" | tee -a "$GITHUB_STEP_SUMMARY"
-          printf 'build=%s\ncommit=%s\nversion=%s\n' "$build" "$commit" "$version" >> "$GITHUB_OUTPUT"
+            # Two on the same day: 2026.12.15 and 2026.12.15.2. Each Godot version has its own tags.
+            today=$(date -u +%Y.%m.%d); version=$today; n=2
+            while grep -qxF "$prefix$version" <<< "$all_tags"; do version=$today.$n; n=$((n + 1)); done
+
+            echo "Godot $family ($branch): published ${published:-nothing}, current $commit, build $build, version $version" | tee -a "$GITHUB_STEP_SUMMARY"
+            if [[ $build == yes ]]; then
+              entries=$(jq -c --arg branch "$branch" --arg family "$family" --arg commit "$commit" --arg version "$version" \
+                '. + [{branch: $branch, family: $family, commit: $commit, version: $version}]' <<< "$entries")
+            fi
+          done
+          printf 'matrix=%s\n' "$entries" >> "$GITHUB_OUTPUT"
 
   # This job runs code from other repositories, so it can't write to this one.
   build:
     needs: check
-    if: needs.check.outputs.build == 'yes'
+    if: needs.check.result == 'success' && needs.check.outputs.matrix != '[]'
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJson(needs.check.outputs.matrix) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -86,7 +110,7 @@ jobs:
           docker image prune -af > /dev/null # frees disk space for the build
       - name: Get Cafe Godot and CafeGLSL
         env:
-          COMMIT: ${{ needs.check.outputs.commit }}
+          COMMIT: ${{ matrix.commit }}
         run: |
           source versions.env
           git init -q ../cafe-godot
@@ -98,42 +122,55 @@ jobs:
           tar -xJf ../cafeglsl.tar.xz -C ../cafeglsl --strip-components=1
       - name: Build
         env:
-          VERSION: ${{ needs.check.outputs.version }}
+          VERSION: ${{ matrix.version }}
         run: bash build.sh ../cafe-godot ../cafeglsl out
+      - name: Check the Godot version
+        env:
+          FAMILY: ${{ matrix.family }}
+        run: |
+          godot=$(jq -r .godot out/template.json)
+          [[ $(cut -d. -f1,2 <<< "$godot") == "$FAMILY" ]] || { echo "::error::template.json is for Godot $godot, expected $FAMILY"; exit 1; }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: template
+          name: template-${{ matrix.family }}-${{ matrix.version }}
           path: out
           if-no-files-found: error
           retention-days: 7
 
   publish:
     needs: [check, build]
+    if: needs.check.outputs.matrix != '[]' && needs.build.result == 'success'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJson(needs.check.outputs.matrix) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: template
+          name: template-${{ matrix.family }}-${{ matrix.version }}
           path: out
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.check.outputs.version }}
-          COMMIT: ${{ needs.check.outputs.commit }}
+          VERSION: ${{ matrix.version }}
+          COMMIT: ${{ matrix.commit }}
+          FAMILY: ${{ matrix.family }}
         run: |
           source versions.env
           python3 template.py check out
           godot=$(jq -r .godot out/template.json)
+          [[ $(cut -d. -f1,2 <<< "$godot") == "$FAMILY" ]] || { echo "::error::template.json is for Godot $godot, expected $FAMILY"; exit 1; }
           if [[ $PUBLISH_DIRECTLY == yes ]]; then kind=--latest; else kind=--prerelease; fi
           cat > notes.md <<END
           Cafe Godot export template for Godot $godot and its \`cafeglsl.rpl\`, built from ${CAFE_GODOT_URL%.git}/commit/$COMMIT.
 
           G2U downloads it automatically. Builds are automated and not tested on a console before release.
           END
-          gh release create "template-$VERSION" out/godot.wiiu.template_debug.ppc32.rpx out/cafeglsl.rpl out/template.json out/LICENSES.txt \
+          gh release create "template-$FAMILY-$VERSION" out/godot.wiiu.template_debug.ppc32.rpx out/cafeglsl.rpl out/template.json out/LICENSES.txt \
             --title "Cafe Godot $VERSION (Godot $godot)" --notes-file notes.md "$kind"

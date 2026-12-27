@@ -17,7 +17,9 @@ Export your game with the Godot version shown in the release title.
 
 ## How it works
 
-A GitHub Actions workflow checks Cafe Godot once a day. When it has changed, the workflow builds both files and publishes a new release. Builds are automated and are not tested on a console before release.
+A GitHub Actions workflow checks Cafe Godot once a day, one branch per Godot version (`wiiu-4.7.2` for Godot 4.7.2, `wiiu-4.8` for Godot 4.8). When a branch has changed, the workflow builds its files and publishes a release tagged `template-<Godot version>-<version>`, such as `template-4.7-2026.12.26` or `template-4.8-2026.12.26`. Builds are automated and are not tested on a console before release.
+
+Each G2U version only looks for releases matching the Godot version of the template it uses, so a release for Godot 4.8 is never offered to G2U built for Godot 4.7.2, and vice versa.
 
 ## Building it yourself
 
